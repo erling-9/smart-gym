@@ -1,0 +1,17 @@
+PORT=3001
+
+# MySQL
+DB_HOST=localhost
+DB_USER=root
+DB_PASSWORD=
+DB_NAME=smart_gym
+
+# 阿里云百炼（通义千问，优先使用）
+DASHSCOPE_API_KEY=sk-0fb0035378804f84ae904b41bf3a4a03
+DASHSCOPE_MODEL=qwen-turbo
+
+# OpenAI（可选，DashScope 不可用时回退）
+# OPENAI_API_KEY=
+# OPENAI_MODEL=gpt-4o-mini
+
+

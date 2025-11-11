@@ -1,0 +1,48 @@
+CREATE DATABASE IF NOT EXISTS smart_gym CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+USE smart_gym;
+
+CREATE TABLE IF NOT EXISTS users (
+  id INT PRIMARY KEY AUTO_INCREMENT,
+  username VARCHAR(50) UNIQUE NOT NULL,
+  email VARCHAR(100) UNIQUE,
+  password_hash VARCHAR(255),
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS workouts (
+  id INT PRIMARY KEY AUTO_INCREMENT,
+  user_id INT NOT NULL,
+  activity_type VARCHAR(100) NOT NULL,
+  duration_min INT DEFAULT 0,
+  distance_km DECIMAL(6,2) DEFAULT NULL,
+  calories_burned INT DEFAULT 0,
+  start_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  notes TEXT,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE INDEX idx_workouts_user_time ON workouts(user_id, start_time);
+CREATE INDEX idx_workouts_activity ON workouts(activity_type);
+
+CREATE TABLE IF NOT EXISTS nutrition_intakes (
+  id INT PRIMARY KEY AUTO_INCREMENT,
+  user_id INT NOT NULL,
+  food_name VARCHAR(200) NOT NULL,
+  calories INT DEFAULT 0,
+  protein_g DECIMAL(6,2) DEFAULT 0.00,
+  carbs_g DECIMAL(6,2) DEFAULT 0.00,
+  fat_g DECIMAL(6,2) DEFAULT 0.00,
+  quantity VARCHAR(50),
+  taken_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  notes TEXT,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE INDEX idx_nutrition_user_time ON nutrition_intakes(user_id, taken_at);
+CREATE INDEX idx_nutrition_food ON nutrition_intakes(food_name);
+

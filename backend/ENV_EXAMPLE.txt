@@ -1,0 +1,19 @@
+PORT=3001
+
+# MySQL
+DB_HOST=localhost
+DB_USER=root
+DB_PASSWORD=
+DB_NAME=smart_gym
+
+# 阿里云百炼（通义千问，优先使用）
+# 在阿里云百炼控制台获取 API Key，形如 sk-xxxx
+DASHSCOPE_API_KEY=
+# 常见模型：qwen-turbo（默认）、qwen-plus、qwen2.5-32b-instruct 等
+DASHSCOPE_MODEL=qwen-turbo
+
+# OpenAI（可选，DashScope 不可用时回退）
+# OPENAI_API_KEY=
+# OPENAI_MODEL=gpt-4o-mini
+
+
