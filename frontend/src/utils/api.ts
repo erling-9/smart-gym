@@ -21,7 +21,14 @@ export async function getSummary(url: string, params?: any) {
 }
 
 export async function post(url: string, body?: any) {
-  const { data } = await api.post(url, body)
-  return data
+  console.log('[API] POST request:', url, body)
+  try {
+    const { data } = await api.post(url, body)
+    console.log('[API] POST response:', data)
+    return data
+  } catch (error: any) {
+    console.error('[API] POST error:', error?.response?.data || error?.message)
+    throw error
+  }
 }
 

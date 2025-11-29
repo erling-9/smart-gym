@@ -1,0 +1,679 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Smart Gym: An AI Agent for Personalized Fitness Planning</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Georgia', 'Times New Roman', serif;
+            background: linear-gradient(135deg, #1e3c72 0%, #2a5298 100%);
+            color: #2c3e50;
+            overflow: hidden;
+            font-size: 18px;
+        }
+
+        .presentation-container {
+            width: 100vw;
+            height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            position: relative;
+        }
+
+        .slide {
+            display: none;
+            width: 90%;
+            max-width: 1400px;
+            background: white;
+            border-radius: 10px;
+            padding: 60px 80px 120px 80px;
+            box-shadow: 0 20px 60px rgba(0,0,0,0.4);
+            animation: slideIn 0.5s ease-out;
+            min-height: 80vh;
+        }
+
+        .slide.active {
+            display: block;
+        }
+
+        @keyframes slideIn {
+            from {
+                opacity: 0;
+                transform: translateY(30px);
+            }
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+
+        h1 {
+            font-size: 3.8em;
+            color: #1e3c72;
+            margin-bottom: 30px;
+            text-align: center;
+            font-weight: 700;
+            border-bottom: 4px solid #2a5298;
+            padding-bottom: 20px;
+        }
+
+        h2 {
+            font-size: 3em;
+            color: #1e3c72;
+            margin-bottom: 30px;
+            border-bottom: 3px solid #2a5298;
+            padding-bottom: 15px;
+            font-weight: 600;
+        }
+
+        h3 {
+            font-size: 2em;
+            color: #34495e;
+            margin: 25px 0 15px 0;
+            font-weight: 600;
+        }
+
+        h4 {
+            font-size: 1.6em;
+            color: #555;
+            margin: 15px 0 10px 0;
+            font-weight: 600;
+        }
+
+        .page-number {
+            position: absolute;
+            bottom: 25px;
+            right: 40px;
+            color: #7f8c8d;
+            font-size: 1.1em;
+            font-weight: 500;
+        }
+
+        .title-slide {
+            text-align: center;
+            padding: 100px 80px;
+        }
+
+        .title-slide h1 {
+            font-size: 5.2em;
+            border: none;
+            margin-bottom: 40px;
+        }
+
+        .subtitle {
+            font-size: 2.2em;
+            color: #555;
+            margin-bottom: 60px;
+            font-style: italic;
+        }
+
+        .author-info {
+            font-size: 1.5em;
+            color: #34495e;
+            margin-top: 80px;
+            line-height: 2;
+        }
+
+        .course-info {
+            font-size: 1.3em;
+            color: #7f8c8d;
+            margin-top: 40px;
+        }
+
+        .two-column {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 40px;
+            margin: 30px 0;
+        }
+
+        .three-column {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 30px;
+            margin: 30px 0;
+        }
+
+        .card {
+            background: #f8f9fa;
+            padding: 25px;
+            border-radius: 10px;
+            border-left: 5px solid #2a5298;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+        }
+
+        .card h4 {
+            color: #1e3c72;
+            margin-top: 0;
+        }
+
+        .card ul {
+            margin-top: 15px;
+            line-height: 1.8;
+            padding-left: 20px;
+        }
+
+        .card li {
+            margin: 8px 0;
+        }
+
+        .architecture-diagram {
+            background: #f8f9fa;
+            padding: 30px;
+            border-radius: 10px;
+            margin: 30px 0;
+            font-family: 'Courier New', monospace;
+            font-size: 1.1em;
+            line-height: 2;
+            text-align: center;
+        }
+
+        .workflow {
+            background: #f8f9fa;
+            padding: 30px;
+            border-radius: 10px;
+            margin: 30px 0;
+        }
+
+        .workflow-step {
+            margin: 15px 0;
+            padding: 15px;
+            background: white;
+            border-left: 4px solid #2a5298;
+            border-radius: 5px;
+        }
+
+        .workflow-step .step-number {
+            display: inline-block;
+            background: #2a5298;
+            color: white;
+            width: 30px;
+            height: 30px;
+            border-radius: 50%;
+            text-align: center;
+            line-height: 30px;
+            margin-right: 15px;
+            font-weight: bold;
+        }
+
+        .tool-list {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 15px;
+            margin: 20px 0;
+        }
+
+        .tool-item {
+            background: white;
+            padding: 15px;
+            border-radius: 8px;
+            border: 2px solid #e0e0e0;
+            font-family: 'Courier New', monospace;
+            font-size: 0.95em;
+        }
+
+        .tool-item strong {
+            color: #1e3c72;
+            display: block;
+            margin-bottom: 5px;
+        }
+
+        .comparison-table {
+            width: 100%;
+            border-collapse: collapse;
+            margin: 30px 0;
+            background: white;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+            font-size: 1.05em;
+        }
+
+        .comparison-table th {
+            background: linear-gradient(135deg, #1e3c72 0%, #2a5298 100%);
+            color: white;
+            padding: 18px;
+            text-align: left;
+            font-weight: 600;
+        }
+
+        .comparison-table td {
+            padding: 18px;
+            border-bottom: 1px solid #e0e0e0;
+        }
+
+        .comparison-table tr:hover {
+            background: #f8f9fa;
+        }
+
+        .highlight {
+            color: #1e3c72;
+            font-weight: 600;
+        }
+
+        .code-block {
+            background: #2c3e50;
+            color: #ecf0f1;
+            padding: 20px;
+            border-radius: 8px;
+            font-family: 'Courier New', monospace;
+            font-size: 0.9em;
+            overflow-x: auto;
+            margin: 20px 0;
+        }
+
+        .citation {
+            font-size: 0.9em;
+            color: #7f8c8d;
+            font-style: italic;
+            margin-top: 10px;
+        }
+
+        .key-point {
+            background: #e8f4f8;
+            padding: 20px;
+            border-left: 5px solid #2a5298;
+            border-radius: 5px;
+            margin: 20px 0;
+        }
+
+        .key-point strong {
+            color: #1e3c72;
+            display: block;
+            margin-bottom: 10px;
+            font-size: 1.1em;
+        }
+
+        .navigation {
+            position: fixed;
+            bottom: 0px;
+            left: 50%;
+            transform: translateX(-50%);
+            display: flex;
+            gap: 15px;
+            z-index: 1000;
+        }
+
+        .nav-btn {
+            background: white;
+            border: 2px solid #2a5298;
+            padding: 12px 30px;
+            border-radius: 25px;
+            cursor: pointer;
+            font-size: 1em;
+            color: #1e3c72;
+            box-shadow: 0 5px 15px rgba(0,0,0,0.2);
+            transition: all 0.3s;
+            font-weight: 500;
+        }
+
+        .nav-btn:hover {
+            background: #2a5298;
+            color: white;
+            transform: translateY(-2px);
+        }
+
+        .nav-btn:active {
+            transform: translateY(0);
+        }
+
+        ul {
+            line-height: 1.8;
+            margin-left: 20px;
+        }
+
+        li {
+            margin: 8px 0;
+        }
+
+        .tech-stack {
+            display: flex;
+            justify-content: space-around;
+            margin: 30px 0;
+            flex-wrap: wrap;
+        }
+
+        .tech-item {
+            text-align: center;
+            padding: 20px;
+            background: #f8f9fa;
+            border-radius: 10px;
+            min-width: 200px;
+            margin: 10px;
+        }
+
+        .tech-item strong {
+            display: block;
+            color: #1e3c72;
+            font-size: 1.2em;
+            margin-bottom: 10px;
+        }
+    </style>
+</head>
+<body>
+    <div class="presentation-container">
+        <!-- Slide 1: Title -->
+        <div class="slide active title-slide">
+            <h1>Smart Gym</h1>
+            <div class="subtitle">An AI Agent for Personalized Fitness Planning</div>
+            <div class="author-info">
+                <div><strong>Course:</strong> Natural Language Processing</div>
+                <div><strong>Group:</strong> group26</div>
+                <div><strong>Members:</strong> Zhensheng Pan, Yunfeng Liu, Shilong Ke, Xiaofei Li</div>
+                <div style="margin-top: 40px; font-size: 1.1em; color: #34495e;">
+                    <div>Planning Agent with Tool-Using Capabilities</div>
+                    <div style="margin-top: 20px; font-size: 0.9em; color: #7f8c8d;">
+                        Based on LangChain Framework
+                    </div>
+                </div>
+            </div>
+            <div class="page-number">1 / 5</div>
+        </div>
+
+        <!-- Slide 2: Introduction & Motivation -->
+        <div class="slide">
+            <h2>Introduction & Motivation</h2>
+            
+            <h3>Problem Statement</h3>
+            <div class="key-point">
+                <strong>Challenge:</strong> Traditional fitness planning systems rely on static templates and manual data input, lacking the ability to autonomously analyze user patterns and generate personalized recommendations.
+            </div>
+
+            <h3>Research Motivation</h3>
+            <div class="two-column">
+                <div class="card">
+                    <h4>Limitations of Current Systems</h4>
+                    <ul>
+                        <li>Template-based planning</li>
+                        <li>Manual data aggregation</li>
+                        <li>No pattern recognition</li>
+                        <li>Limited personalization</li>
+                    </ul>
+                </div>
+                <div class="card">
+                    <h4>Agent-Based Approach</h4>
+                    <ul>
+                        <li>Autonomous data querying</li>
+                        <li>Intelligent pattern analysis</li>
+                        <li>Multi-step reasoning</li>
+                        <li>Tool-using capabilities</li>
+                    </ul>
+                </div>
+            </div>
+
+            <h3>Contribution</h3>
+            <div class="card">
+                <p style="font-size: 1.1em; line-height: 1.8;">
+                    We present a <span class="highlight">Planning Agent</span> that autonomously queries user data, 
+                    analyzes workout and nutrition patterns, and generates personalized fitness plans through 
+                    <span class="highlight">multi-step reasoning</span> and <span class="highlight">tool orchestration</span>.
+                </p>
+            </div>
+
+            <div class="page-number">2 / 5</div>
+        </div>
+
+        <!-- Slide 3: Agent Architecture -->
+        <div class="slide">
+            <h2>Agent Architecture</h2>
+
+            <h3>System Architecture</h3>
+            <div class="architecture-diagram">
+                <div style="margin-bottom: 20px;">
+                    <strong style="color: #1e3c72;">Planning Agent (LangChain)</strong>
+                </div>
+                <div>│</div>
+                <div>├─ LLM Backend (Qwen/GPT-4o-mini)</div>
+                <div>│</div>
+                <div>├─ Tool System (7 Tools)</div>
+                <div>│  ├─ query_workouts</div>
+                <div>│  ├─ query_nutrition</div>
+                <div>│  ├─ calculate_calories</div>
+                <div>│  ├─ analyze_workout_pattern</div>
+                <div>│  ├─ analyze_nutrition_pattern</div>
+                <div>│  ├─ normalize_date_range</div>
+                <div>│  └─ generate_calendar</div>
+                <div>│</div>
+                <div>├─ Memory System</div>
+                <div>│  └─ Session Management</div>
+                <div>│</div>
+                <div>└─ Database (MySQL)</div>
+                <div>   ├─ workouts</div>
+                <div>   └─ nutrition_intakes</div>
+            </div>
+
+            <h3>Technical Stack</h3>
+            <div class="tech-stack">
+                <div class="tech-item">
+                    <strong>Framework</strong>
+                    <div>LangChain 0.2.x</div>
+                </div>
+                <div class="tech-item">
+                    <strong>LLM</strong>
+                    <div>Qwen-turbo / GPT-4o-mini</div>
+                </div>
+                <div class="tech-item">
+                    <strong>Tools</strong>
+                    <div>DynamicStructuredTool</div>
+                </div>
+                <div class="tech-item">
+                    <strong>Schema</strong>
+                    <div>Zod Validation</div>
+                </div>
+            </div>
+
+            <div class="page-number">3 / 5</div>
+        </div>
+
+        <!-- Slide 4: Tool System & Agent Capabilities -->
+        <div class="slide">
+            <h2>Tool System & Agent Capabilities</h2>
+
+            <h3>Tool Suite (7 Tools)</h3>
+            <div class="tool-list">
+                <div class="tool-item">
+                    <strong>query_workouts</strong>
+                    Queries user workout history with filtering by date range and activity type
+                </div>
+                <div class="tool-item">
+                    <strong>query_nutrition</strong>
+                    Retrieves nutrition intake records with temporal filtering
+                </div>
+                <div class="tool-item">
+                    <strong>calculate_calories</strong>
+                    Computes total burned, intake, and net caloric balance
+                </div>
+                <div class="tool-item">
+                    <strong>analyze_workout_pattern</strong>
+                    Identifies activity frequency, duration patterns, and preferences
+                </div>
+                <div class="tool-item">
+                    <strong>analyze_nutrition_pattern</strong>
+                    Analyzes macronutrient distribution and intake trends
+                </div>
+                <div class="tool-item">
+                    <strong>normalize_date_range</strong>
+                    Validates and normalizes date ranges (max 30 days)
+                </div>
+                <div class="tool-item">
+                    <strong>generate_calendar</strong>
+                    Exports plans to iCal format for calendar integration
+                </div>
+            </div>
+
+            <h3>Agent Workflow</h3>
+            <div class="workflow">
+                <div class="workflow-step">
+                    <span class="step-number">1</span>
+                    <strong>Receive Request:</strong> User goal, date range, constraints
+                </div>
+                <div class="workflow-step">
+                    <span class="step-number">2</span>
+                    <strong>Autonomous Querying:</strong> Agent calls query_workouts and query_nutrition
+                </div>
+                <div class="workflow-step">
+                    <span class="step-number">3</span>
+                    <strong>Pattern Analysis:</strong> Agent invokes analyze_workout_pattern and analyze_nutrition_pattern
+                </div>
+                <div class="workflow-step">
+                    <span class="step-number">4</span>
+                    <strong>Caloric Calculation:</strong> Agent uses calculate_calories for energy balance
+                </div>
+                <div class="workflow-step">
+                    <span class="step-number">5</span>
+                    <strong>Plan Generation:</strong> LLM generates personalized plan using analyzed data
+                </div>
+                <div class="workflow-step">
+                    <span class="step-number">6</span>
+                    <strong>Structured Output:</strong> Returns JSON plan with Zod schema validation
+                </div>
+            </div>
+
+            <div class="page-number">4 / 5</div>
+        </div>
+
+        <!-- Slide 5: Implementation & Results -->
+        <div class="slide">
+            <h2>Implementation & Results</h2>
+
+            <h3>Key Implementation Details</h3>
+            <div class="two-column">
+                <div class="card">
+                    <h4>Agent Design</h4>
+                    <ul>
+                        <li>Planning Agent architecture</li>
+                        <li>Multi-step reasoning chain</li>
+                        <li>Tool orchestration</li>
+                        <li>Structured output with Zod</li>
+                        <li>Fallback mechanisms</li>
+                    </ul>
+                </div>
+                <div class="card">
+                    <h4>NLP Techniques</h4>
+                    <ul>
+                        <li>Prompt engineering</li>
+                        <li>Few-shot learning</li>
+                        <li>Structured generation</li>
+                        <li>Context management</li>
+                        <li>Error recovery</li>
+                    </ul>
+                </div>
+            </div>
+
+            <h3>Agent vs. Traditional System</h3>
+            <table class="comparison-table">
+                <thead>
+                    <tr>
+                        <th>Feature</th>
+                        <th>Traditional System</th>
+                        <th>Agent System</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td><strong>Data Querying</strong></td>
+                        <td>Manual input required</td>
+                        <td class="highlight">Autonomous tool calls</td>
+                    </tr>
+                    <tr>
+                        <td><strong>Pattern Analysis</strong></td>
+                        <td>Rule-based</td>
+                        <td class="highlight">LLM-powered analysis</td>
+                    </tr>
+                    <tr>
+                        <td><strong>Planning</strong></td>
+                        <td>Template-based</td>
+                        <td class="highlight">Personalized generation</td>
+                    </tr>
+                    <tr>
+                        <td><strong>Reasoning</strong></td>
+                        <td>Single-step</td>
+                        <td class="highlight">Multi-step reasoning</td>
+                    </tr>
+                    <tr>
+                        <td><strong>Tool Usage</strong></td>
+                        <td>None</td>
+                        <td class="highlight">7 specialized tools</td>
+                    </tr>
+                </tbody>
+            </table>
+
+            <h3>Results & Future Work</h3>
+            <div class="key-point">
+                <strong>Current Status:</strong> Successfully implemented Planning Agent with tool-using capabilities. 
+                The system demonstrates autonomous data querying, pattern analysis, and personalized plan generation.
+                <br><br>
+                <strong>Future Enhancements:</strong> Multi-turn dialogue, agent execution visualization, 
+                reinforcement learning from user feedback, and extended tool ecosystem.
+            </div>
+
+            <div class="page-number">5 / 5</div>
+        </div>
+    </div>
+
+    <div class="navigation">
+        <button class="nav-btn" onclick="previousSlide()">← Previous</button>
+        <button class="nav-btn" onclick="nextSlide()">Next →</button>
+    </div>
+
+    <script>
+        let currentSlide = 0;
+        const slides = document.querySelectorAll('.slide');
+        const totalSlides = slides.length;
+
+        function showSlide(n) {
+            slides[currentSlide].classList.remove('active');
+            currentSlide = (n + totalSlides) % totalSlides;
+            slides[currentSlide].classList.add('active');
+        }
+
+        function nextSlide() {
+            showSlide(currentSlide + 1);
+        }
+
+        function previousSlide() {
+            showSlide(currentSlide - 1);
+        }
+
+        // Keyboard navigation
+        document.addEventListener('keydown', function(e) {
+            if (e.key === 'ArrowRight' || e.key === 'ArrowDown' || e.key === ' ') {
+                e.preventDefault();
+                nextSlide();
+            } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+                e.preventDefault();
+                previousSlide();
+            }
+        });
+
+        // Touch swipe support
+        let touchStartX = 0;
+        let touchEndX = 0;
+
+        document.addEventListener('touchstart', function(e) {
+            touchStartX = e.changedTouches[0].screenX;
+        });
+
+        document.addEventListener('touchend', function(e) {
+            touchEndX = e.changedTouches[0].screenX;
+            handleSwipe();
+        });
+
+        function handleSwipe() {
+            if (touchEndX < touchStartX - 50) {
+                nextSlide();
+            }
+            if (touchEndX > touchStartX + 50) {
+                previousSlide();
+            }
+        }
+    </script>
+</body>
+</html>
+

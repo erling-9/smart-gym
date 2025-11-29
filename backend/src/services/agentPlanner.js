@@ -5,6 +5,7 @@ let ChatAlibabaTongyi;
 let ChatPromptTemplate;
 let z;
 
+// 动态导入LangChain模块
 try {
   ({ ChatOpenAI } = require('@langchain/openai'));
 } catch (_) {
@@ -29,49 +30,56 @@ try {
   z = null;
 }
 
+// 尝试导入Agent相关模块（兼容不同版本的LangChain）
+let createReactAgent = null;
+let AgentExecutor = null;
+let createOpenAIFunctionsAgent = null;
+let createToolCallingAgent = null;
+
+try {
+  // LangChain 0.2.x 版本 - 尝试多种导入方式
+  try {
+    const langchainAgents = require('langchain/agents');
+    createReactAgent = langchainAgents.createReactAgent;
+    AgentExecutor = langchainAgents.AgentExecutor;
+    createOpenAIFunctionsAgent = langchainAgents.createOpenAIFunctionsAgent;
+    createToolCallingAgent = langchainAgents.createToolCallingAgent;
+    console.log('[agent] Successfully imported from langchain/agents');
+  } catch (e1) {
+    console.log('[agent] langchain/agents import failed:', e1.message);
+    try {
+      // 尝试从@langchain/core导入
+      const coreAgents = require('@langchain/core/agents');
+      createReactAgent = coreAgents.createReactAgent;
+      AgentExecutor = coreAgents.AgentExecutor;
+      console.log('[agent] Successfully imported from @langchain/core/agents');
+    } catch (e2) {
+      console.log('[agent] @langchain/core/agents import failed:', e2.message);
+      // 尝试单独导入
+      try {
+        const agents = require('langchain/agents');
+        if (agents) {
+          createReactAgent = agents.createReactAgent;
+          AgentExecutor = agents.AgentExecutor;
+          createOpenAIFunctionsAgent = agents.createOpenAIFunctionsAgent;
+        }
+      } catch (e3) {
+        console.log('[agent] Individual imports failed:', e3.message);
+      }
+    }
+  }
+} catch (e) {
+  console.error('[agent] All Agent import attempts failed:', e.message);
+}
+
+const { getAgentTools } = require('./agentTools');
+const memoryStore = require('./agentMemory');
+
+// 辅助函数
 function summarize(workouts, intakes) {
   const totalBurned = (workouts || []).reduce((s, w) => s + (Number(w.calories_burned) || 0), 0);
   const totalIntake = (intakes || []).reduce((s, f) => s + (Number(f.calories) || 0), 0);
   return { totalBurned, totalIntake, net: totalIntake - totalBurned };
-}
-
-function formatDate(dateLike) {
-  if (!dateLike) return '';
-  try {
-    const d = typeof dateLike === 'string' ? new Date(dateLike) : dateLike;
-    return Number.isNaN(d.getTime()) ? String(dateLike) : d.toISOString().replace('T', ' ').slice(0, 16);
-  } catch (_) {
-    return String(dateLike);
-  }
-}
-
-function formatWorkouts(workouts = [], limit = 10) {
-  if (!workouts.length) return '无';
-  return workouts.slice(0, limit).map((w, idx) => {
-    const parts = [
-      `${idx + 1}. ${formatDate(w.start_time)}`,
-      w.activity_type ? `项目：${w.activity_type}` : '',
-      w.duration_min ? `时长：${w.duration_min} 分钟` : '',
-      w.distance_km ? `距离：${w.distance_km} 公里` : '',
-      w.calories_burned ? `消耗：${w.calories_burned} kcal` : ''
-    ].filter(Boolean);
-    return parts.join('；');
-  }).join('\n');
-}
-
-function formatIntakes(intakes = [], limit = 10) {
-  if (!intakes.length) return '无';
-  return intakes.slice(0, limit).map((f, idx) => {
-    const parts = [
-      `${idx + 1}. ${formatDate(f.taken_at)}`,
-      f.food_name ? `食物：${f.food_name}` : '',
-      f.calories ? `热量：${f.calories} kcal` : '',
-      f.protein_g ? `蛋白质：${f.protein_g} g` : '',
-      f.carbs_g ? `碳水：${f.carbs_g} g` : '',
-      f.fat_g ? `脂肪：${f.fat_g} g` : ''
-    ].filter(Boolean);
-    return parts.join('；');
-  }).join('\n');
 }
 
 function normalizeDateRange(startDate, endDate) {
@@ -83,7 +91,6 @@ function normalizeDateRange(startDate, endDate) {
   if (end < start) {
     return { startDate: end.toISOString().slice(0, 10), endDate: start.toISOString().slice(0, 10) };
   }
-  // 限制最多 30 天，避免超长上下文
   const maxDays = 30;
   const msPerDay = 24 * 60 * 60 * 1000;
   if ((end - start) / msPerDay > maxDays) {
@@ -93,6 +100,7 @@ function normalizeDateRange(startDate, endDate) {
   return { startDate: start.toISOString().slice(0, 10), endDate: end.toISOString().slice(0, 10) };
 }
 
+// 启发式规划器（作为fallback）
 function heuristicPlan({ goal, startDate, endDate, workouts, intakes, constraints }) {
   const summary = summarize(workouts, intakes);
   const { startDate: normalizedStart, endDate: normalizedEnd } = normalizeDateRange(startDate, endDate);
@@ -121,46 +129,47 @@ function heuristicPlan({ goal, startDate, endDate, workouts, intakes, constraint
   return { generator: 'heuristic', period: { startDate: normalizedStart, endDate: normalizedEnd }, summary, days };
 }
 
-let plannerChain = null;
-let plannerMode = 'structured'; // 'structured' | 'raw'
-let plannerMeta = { provider: 'none', model: '', ready: false };
+// Agent状态
+let agentExecutor = null;
+let agentMeta = { provider: 'none', model: '', ready: false };
 
-function ensurePlannerChain() {
-  if (plannerChain || !ChatPromptTemplate || !z) {
-    return plannerChain;
+/**
+ * 初始化Agent执行器
+ */
+function ensureAgentExecutor() {
+  if (agentExecutor) {
+    console.log('[agent] Using existing agent executor');
+    return agentExecutor;
   }
 
-  const planSchema = z.object({
-    generator: z.string().optional(),
-    period: z.object({
-      startDate: z.string(),
-      endDate: z.string()
-    }),
-    summary: z.object({
-      totalBurned: z.coerce.number(),
-      totalIntake: z.coerce.number(),
-      net: z.coerce.number()
-    }),
-    days: z.array(z.object({
-      date: z.string(),
-      goals: z.array(z.string()).optional(),
-      workouts: z.array(z.object({
-        time: z.string(),
-        item: z.string()
-      })).default([]),
-      nutrition: z.array(z.object({
-        time: z.string(),
-        item: z.string()
-      })).default([]),
-      tips: z.array(z.string()).default([])
-    })).min(1)
+  console.log('[agent] Initializing agent executor...');
+  console.log('[agent] Dependencies check:', {
+    createReactAgent: !!createReactAgent,
+    AgentExecutor: !!AgentExecutor,
+    ChatPromptTemplate: !!ChatPromptTemplate,
+    ChatAlibabaTongyi: !!ChatAlibabaTongyi,
+    ChatOpenAI: !!ChatOpenAI,
+    DASHSCOPE_API_KEY: !!process.env.DASHSCOPE_API_KEY,
+    OPENAI_API_KEY: !!process.env.OPENAI_API_KEY
   });
 
+  // 检查必要的依赖
+  if (!createReactAgent || !AgentExecutor || !ChatPromptTemplate) {
+    console.warn('[agent] LangChain Agent dependencies not available, using fallback');
+    console.warn('[agent] Missing:', {
+      createReactAgent: !createReactAgent,
+      AgentExecutor: !AgentExecutor,
+      ChatPromptTemplate: !ChatPromptTemplate
+    });
+    agentMeta = { provider: 'none', model: '', ready: false };
+    return null;
+  }
+
+  // 初始化LLM模型
   let baseModel = null;
 
   // 优先使用阿里云百炼（DashScope/通义千问）
   if (ChatAlibabaTongyi && process.env.DASHSCOPE_API_KEY) {
-    // 兼容不同版本 SDK 对环境变量命名的要求
     if (!process.env.ALIBABA_API_KEY) process.env.ALIBABA_API_KEY = process.env.DASHSCOPE_API_KEY;
     if (!process.env.ALIBABA_CLOUD_API_KEY) process.env.ALIBABA_CLOUD_API_KEY = process.env.DASHSCOPE_API_KEY;
     baseModel = new ChatAlibabaTongyi({
@@ -168,140 +177,483 @@ function ensurePlannerChain() {
       model: process.env.DASHSCOPE_MODEL || process.env.QWEN_MODEL || 'qwen-turbo',
       temperature: 0.3
     });
-    plannerMeta = { provider: 'dashscope', model: process.env.DASHSCOPE_MODEL || process.env.QWEN_MODEL || 'qwen-turbo', ready: true };
-    console.info(`[planner] Using DashScope model: ${plannerMeta.model}`);
+    agentMeta = { provider: 'dashscope', model: process.env.DASHSCOPE_MODEL || process.env.QWEN_MODEL || 'qwen-turbo', ready: true };
+    console.info(`[agent] Using DashScope model: ${agentMeta.model}`);
   } else if (ChatOpenAI && process.env.OPENAI_API_KEY) {
     baseModel = new ChatOpenAI({
       model: process.env.OPENAI_MODEL || 'gpt-4o-mini',
       temperature: 0.3
     });
-    plannerMeta = { provider: 'openai', model: process.env.OPENAI_MODEL || 'gpt-4o-mini', ready: true };
-    console.info(`[planner] Using OpenAI model: ${plannerMeta.model}`);
+    agentMeta = { provider: 'openai', model: process.env.OPENAI_MODEL || 'gpt-4o-mini', ready: true };
+    console.info(`[agent] Using OpenAI model: ${agentMeta.model}`);
   } else {
-    plannerMeta = { provider: 'none', model: '', ready: false };
-    console.warn('[planner] No LLM credentials found, fallback to heuristic planner');
+    agentMeta = { provider: 'none', model: '', ready: false };
+    console.warn('[agent] No LLM credentials found');
+    console.warn('[agent] Please configure DASHSCOPE_API_KEY or OPENAI_API_KEY in .env file');
     return null;
   }
 
+  // 获取工具
+  const tools = getAgentTools();
+
+  // 创建Agent提示词
   const prompt = ChatPromptTemplate.fromMessages([
     [
       'system',
       [
-        '你是一名专业的中文健身与营养教练型智能体，需要根据用户的历史运动与饮食数据制定每日训练/饮食计划。',
-        '输出必须严格遵循 JSON Schema 并全部使用中文描述。',
-        '对每一天给出合理的训练安排、饮食建议和提示，注意均衡、渐进式提升以及用户限制条件。'
-      ].join(' ')
-    ],
-    [
-      'human',
-      [
-        '规划目标：{goal}',
-        '时间范围：{startDate} 至 {endDate}',
-        '历史汇总：摄入 {totalIntake} kcal，消耗 {totalBurned} kcal，净值 {net} kcal',
-        '约束条件：{constraintsText}',
-        '最近训练记录：\n{workoutSummary}',
-        '最近饮食记录：\n{intakeSummary}',
-        '请生成覆盖整个日期范围的每日计划。'
+        '你是一名专业的中文健身与营养教练型智能体（Agent）。',
+        '你的任务是帮助用户制定个性化的健身和饮食计划。',
+        '',
+        '你可以使用以下工具来获取和分析用户数据：',
+        '1. query_workouts - 查询用户的运动记录',
+        '2. query_nutrition - 查询用户的饮食记录',
+        '3. calculate_calories - 计算热量统计',
+        '4. normalize_date_range - 规范化日期范围',
+        '5. analyze_workout_pattern - 分析运动模式',
+        '6. analyze_nutrition_pattern - 分析营养模式',
+        '7. generate_calendar - 生成iCal格式的日历文件（将计划转换为日历事件）',
+        '',
+        '工作流程：',
+        '1. 首先使用工具查询用户的历史数据（运动记录和饮食记录）',
+        '2. 分析用户的数据模式和习惯',
+        '3. 计算热量统计',
+        '4. 根据用户目标、约束条件和历史数据，生成个性化的每日计划',
+        '',
+        '计划格式要求：',
+        '- 每天包含：日期、目标、运动安排（时间和项目）、饮食建议（时间和内容）、提示',
+        '- 计划要合理、渐进式、符合用户目标',
+        '- 使用中文描述',
+        '',
+        '在生成最终计划前，确保你已经：',
+        '- 查询了用户的历史数据',
+        '- 分析了用户的运动模式和营养模式',
+        '- 计算了热量统计',
+        '- 考虑了用户的目标和约束条件',
+        '',
+        '最后，以JSON格式输出完整的计划，格式如下：',
+        '{',
+        '  "generator": "agent",',
+        '  "period": { "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD" },',
+        '  "summary": { "totalBurned": number, "totalIntake": number, "net": number },',
+        '  "days": [',
+        '    {',
+        '      "date": "YYYY-MM-DD",',
+        '      "goals": ["目标1", "目标2"],',
+        '      "workouts": [{"time": "HH:MM", "item": "运动项目"}],',
+        '      "nutrition": [{"time": "HH:MM", "item": "饮食建议"}],',
+        '      "tips": ["提示1", "提示2"]',
+        '    }',
+        '  ]',
+        '}'
       ].join('\n')
-    ]
+    ],
+    ['placeholder', '{chat_history}'],
+    ['human', '{input}'],
+    ['placeholder', '{agent_scratchpad}']
   ]);
 
-  // 判断模型是否支持 withStructuredOutput（需要具备 bindTools 能力）
-  const supportsStructured =
-    typeof baseModel.withStructuredOutput === 'function' &&
-    typeof baseModel.bindTools === 'function';
+  // 创建Agent（优先使用OpenAI Functions Agent，如果支持的话）
+  try {
+    let agent;
+    
+    // 尝试使用OpenAI Functions Agent（如果模型支持且可用）
+    if (createOpenAIFunctionsAgent && ChatOpenAI && baseModel instanceof ChatOpenAI) {
+      try {
+        agent = createOpenAIFunctionsAgent({
+          llm: baseModel,
+          tools,
+          prompt
+        });
+        console.info('[agent] Using OpenAI Functions Agent');
+      } catch (error) {
+        console.warn('[agent] OpenAI Functions Agent failed, trying ReAct:', error.message);
+        // Fallback to ReAct
+        if (createReactAgent) {
+          agent = createReactAgent({
+            llm: baseModel,
+            tools,
+            prompt
+          });
+          console.info('[agent] Using ReAct Agent');
+        } else {
+          throw new Error('No agent creation method available');
+        }
+      }
+    } else if (createReactAgent) {
+      // 使用ReAct Agent
+      try {
+        agent = createReactAgent({
+          llm: baseModel,
+          tools,
+          prompt
+        });
+        console.info('[agent] Using ReAct Agent');
+      } catch (error) {
+        console.error('[agent] Failed to create ReAct Agent:', error);
+        throw error;
+      }
+    } else {
+      throw new Error('No agent creation method available. createReactAgent is null.');
+    }
 
-  if (supportsStructured) {
-    const structuredModel = baseModel.withStructuredOutput(planSchema, { name: 'fitness_schedule_plan' });
-    plannerChain = prompt.pipe(structuredModel);
-    plannerMode = 'structured';
-  } else {
-    // 不支持结构化输出时，直接返回纯文本 JSON，并在调用处手动解析
-    // 在提示中追加 JSON 结构要求
-    // 注意：ChatPromptTemplate 使用花括号作为变量占位符，这里需要将 JSON 模板中的花括号转义为双花括号
-    const jsonGuide =
-      '请仅输出符合以下 JSON 结构的内容：{{"generator":"string","period":{{"startDate":"string","endDate":"string"}},"summary":{{"totalBurned":number,"totalIntake":number,"net":number}},"days":[{{"date":"string","goals":["string"],"workouts":[{{"time":"string","item":"string"}}],"nutrition":[{{"time":"string","item":"string"}}],"tips":["string"]}}]}}';
-    const rawPrompt = ChatPromptTemplate.fromMessages([
-      ...prompt.promptMessages,
-      ['system', jsonGuide]
-    ]);
-    plannerChain = rawPrompt.pipe(baseModel);
-    plannerMode = 'raw';
-    console.info('[planner] Structured output not supported by model, using raw JSON mode');
+    // 创建Agent执行器
+    try {
+      agentExecutor = new AgentExecutor({
+        agent,
+        tools,
+        verbose: process.env.NODE_ENV === 'development',
+        maxIterations: 15, // 最大迭代次数，防止无限循环
+        returnIntermediateSteps: false
+      });
+
+      console.info('[agent] Agent executor initialized successfully');
+      return agentExecutor;
+    } catch (error) {
+      console.error('[agent] Failed to create AgentExecutor:', error);
+      throw error;
+    }
+  } catch (error) {
+    console.error('[agent] Failed to create agent:', error);
+    console.error('[agent] Error details:', {
+      message: error.message,
+      stack: error.stack,
+      createReactAgent: !!createReactAgent,
+      AgentExecutor: !!AgentExecutor,
+      baseModel: !!baseModel
+    });
+    agentMeta = { provider: 'none', model: '', ready: false };
+    return null;
   }
-  return plannerChain;
 }
 
-async function llmPlan({ goal, startDate, endDate, workouts, intakes, constraints }) {
-  const summary = summarize(workouts, intakes);
+/**
+ * 使用Agent生成计划（支持多轮对话）
+ */
+async function agentPlan({ userId, goal, startDate, endDate, constraints, sessionId, userMessage }) {
+  console.log('[agent] agentPlan called with:', { userId, goal, startDate, endDate });
   const { startDate: normalizedStart, endDate: normalizedEnd } = normalizeDateRange(startDate, endDate);
-  const chain = ensurePlannerChain();
-  if (!chain) {
-    return heuristicPlan({ goal, startDate: normalizedStart, endDate: normalizedEnd, workouts, intakes, constraints });
+  
+  let executor;
+  try {
+    executor = ensureAgentExecutor();
+  } catch (error) {
+    console.error('[agent] Error ensuring agent executor:', error);
+    executor = null;
+  }
+
+  if (!executor) {
+    // 尝试使用简化版LLM规划器（不使用Agent框架）
+    console.warn('[agent] ⚠️  Agent framework not available, trying simple LLM planner');
+    console.warn('[agent] This will still use LLM to generate plans, just without Agent framework');
+    console.log('[agent] Checking if simple LLM planner module exists...');
+    
+    // 强制使用简化版LLM规划器，不要回退到heuristic
+    try {
+      const simpleAgentModule = require('./simpleAgentPlanner');
+      console.log('[agent] Simple LLM planner module loaded:', !!simpleAgentModule);
+      console.log('[agent] generatePlanWithLLM function:', typeof simpleAgentModule.generatePlanWithLLM);
+      
+      if (!simpleAgentModule.generatePlanWithLLM) {
+        throw new Error('generatePlanWithLLM function not found in simpleAgentPlanner module');
+      }
+      
+      console.log('[agent] Calling simple LLM planner with params:', { userId, goal, startDate: normalizedStart, endDate: normalizedEnd });
+      const plan = await simpleAgentModule.generatePlanWithLLM({ userId, goal, startDate: normalizedStart, endDate: normalizedEnd, constraints });
+      console.info('[agent] ✅✅✅ Simple LLM planner succeeded! Generator:', plan.generator);
+      console.log('[agent] Plan summary:', { days: plan.days?.length, generator: plan.generator });
+      return {
+        ...plan,
+        generator: plan.generator || 'llm-simple',
+        sessionId: sessionId || `user_${userId}_${Date.now()}`
+      };
+    } catch (llmError) {
+      console.error('[agent] ❌❌❌ Simple LLM planner failed!');
+      console.error('[agent] Error message:', llmError.message);
+      console.error('[agent] Error name:', llmError.name);
+      console.error('[agent] Error stack:', llmError.stack);
+      
+      // 不要静默回退，抛出错误让调用者知道
+      console.error('[agent] ⚠️  LLM planner failed, but NOT falling back to heuristic');
+      console.error('[agent] ⚠️  This error should be visible in the response');
+      
+      // 重新抛出错误，而不是回退到heuristic
+      throw new Error(`LLM planner failed: ${llmError.message}. Please check API Key configuration and backend logs.`);
+    }
   }
 
   try {
-    const result = await chain.invoke({
-      goal: goal || '健康减脂',
-      startDate: normalizedStart,
-      endDate: normalizedEnd,
-      totalIntake: summary.totalIntake,
-      totalBurned: summary.totalBurned,
-      net: summary.net,
-      workoutSummary: formatWorkouts(workouts),
-      intakeSummary: formatIntakes(intakes),
-      constraintsText: constraints && Object.keys(constraints).length ? JSON.stringify(constraints, null, 2) : '无'
-    });
+    // 获取或创建会话
+    const session = sessionId || `user_${userId}_${Date.now()}`;
+    const chatHistory = memoryStore.getChatHistory(session);
+    
+    // 保存用户上下文
+    if (goal) memoryStore.setContext(session, 'goal', goal);
+    if (constraints) memoryStore.setContext(session, 'constraints', constraints);
+    memoryStore.setContext(session, 'userId', userId);
+    memoryStore.setContext(session, 'startDate', normalizedStart);
+    memoryStore.setContext(session, 'endDate', normalizedEnd);
 
-    // 结构化链直接返回对象；原始链需要从 AI 消息中取文本并解析
-    let obj = result;
-    if (plannerMode === 'raw') {
-      const text =
-        (result && result.content && result.content[0] && result.content[0].text) ||
-        result?.text ||
-        String(result);
-      try {
-        obj = JSON.parse(text);
-      } catch {
-        console.warn('[planner] Failed to parse raw JSON output, falling back to heuristic');
-        return heuristicPlan({ goal, startDate: normalizedStart, endDate: normalizedEnd, workouts, intakes, constraints });
-      }
+    // 构建Agent输入
+    let input;
+    if (userMessage) {
+      // 多轮对话模式：使用用户消息
+      input = userMessage;
+      memoryStore.addMessage(session, 'human', userMessage);
+    } else {
+      // 初始规划模式
+      input = [
+        `用户ID: ${userId}`,
+        `规划目标: ${goal || '健康减脂'}`,
+        `时间范围: ${normalizedStart} 至 ${normalizedEnd}`,
+        constraints && Object.keys(constraints).length ? `约束条件: ${JSON.stringify(constraints, null, 2)}` : '约束条件: 无',
+        '',
+        '请按照以下步骤工作：',
+        '1. 使用query_workouts工具查询用户的运动记录（可以查询最近的数据，不需要指定时间范围）',
+        '2. 使用query_nutrition工具查询用户的饮食记录',
+        '3. 使用analyze_workout_pattern工具分析用户的运动模式',
+        '4. 使用analyze_nutrition_pattern工具分析用户的营养模式',
+        '5. 使用calculate_calories工具计算热量统计',
+        '6. 根据分析结果和用户目标，生成个性化的每日健身和饮食计划',
+        '7. 最后以JSON格式输出完整的计划'
+      ].join('\n');
+      memoryStore.addMessage(session, 'human', input);
     }
 
+    console.info('[agent] Starting agent execution...');
+    let result;
+    try {
+      result = await executor.invoke({
+        input,
+        chat_history: chatHistory.map(msg => [msg.role, msg.content])
+      });
+      console.info('[agent] Agent execution completed successfully');
+    } catch (execError) {
+      console.error('[agent] Agent execution failed:', execError);
+      console.error('[agent] Execution error details:', {
+        message: execError.message,
+        stack: execError.stack,
+        name: execError.name
+      });
+      throw execError;
+    }
+    
+    // 保存Agent回复
+    const agentResponse = result.output || result;
+    memoryStore.addMessage(session, 'assistant', typeof agentResponse === 'string' ? agentResponse : JSON.stringify(agentResponse));
+
+    console.info('[agent] Agent execution completed');
+
+    // 解析Agent输出
+    let planData;
+    const output = result.output || result;
+
+    // 尝试从输出中提取JSON
+    try {
+      // 如果输出是字符串，尝试提取JSON
+      if (typeof output === 'string') {
+        const jsonMatch = output.match(/\{[\s\S]*\}/);
+        if (jsonMatch) {
+          planData = JSON.parse(jsonMatch[0]);
+        } else {
+          throw new Error('No JSON found in output');
+        }
+      } else if (typeof output === 'object') {
+        planData = output;
+      } else {
+        throw new Error('Unexpected output format');
+      }
+    } catch (parseError) {
+      console.warn('[agent] Failed to parse agent output, using heuristic fallback:', parseError);
+      // Fallback
+      const { pool } = require('../config/database');
+      const [workouts] = await pool.execute(
+        `SELECT activity_type, duration_min, distance_km, calories_burned, start_time
+         FROM workouts WHERE user_id = ? ORDER BY start_time DESC LIMIT 200`,
+        [userId]
+      );
+      const [intakes] = await pool.execute(
+        `SELECT food_name, calories, protein_g, carbs_g, fat_g, taken_at
+         FROM nutrition_intakes WHERE user_id = ? ORDER BY taken_at DESC LIMIT 200`,
+        [userId]
+      );
+      return heuristicPlan({ goal, startDate: normalizedStart, endDate: normalizedEnd, workouts, intakes, constraints });
+    }
+
+    // 验证和规范化计划数据
+    const summary = planData.summary || { totalBurned: 0, totalIntake: 0, net: 0 };
+    const days = Array.isArray(planData.days) && planData.days.length > 0
+      ? planData.days
+      : heuristicPlan({
+          goal,
+          startDate: normalizedStart,
+          endDate: normalizedEnd,
+          workouts: [],
+          intakes: [],
+          constraints
+        }).days;
+
     return {
-      generator: obj.generator || 'langchain-agent',
-      period: obj.period || { startDate: normalizedStart, endDate: normalizedEnd },
-      summary: obj.summary || summary,
-      days: Array.isArray(obj.days) && obj.days.length ? obj.days : heuristicPlan({
-        goal,
-        startDate: normalizedStart,
-        endDate: normalizedEnd,
-        workouts,
-        intakes,
-        constraints
-      }).days
+      generator: 'agent',
+      period: planData.period || { startDate: normalizedStart, endDate: normalizedEnd },
+      summary,
+      days,
+      agentSteps: result.intermediateSteps || [], // 可选：返回Agent的执行步骤
+      sessionId: session // 返回会话ID，用于后续对话
     };
   } catch (error) {
-    console.error('LangChain planner error:', error?.response?.data || error?.message || error);
+    console.error('[agent] Agent execution error:', error?.response?.data || error?.message || error);
+    // Fallback到启发式规划器
+    const { pool } = require('../config/database');
+    const [workouts] = await pool.execute(
+      `SELECT activity_type, duration_min, distance_km, calories_burned, start_time
+       FROM workouts WHERE user_id = ? ORDER BY start_time DESC LIMIT 200`,
+      [userId]
+    );
+    const [intakes] = await pool.execute(
+      `SELECT food_name, calories, protein_g, carbs_g, fat_g, taken_at
+       FROM nutrition_intakes WHERE user_id = ? ORDER BY taken_at DESC LIMIT 200`,
+      [userId]
+    );
     return heuristicPlan({ goal, startDate: normalizedStart, endDate: normalizedEnd, workouts, intakes, constraints });
   }
 }
 
+/**
+ * 生成计划（主入口，保持向后兼容）
+ */
 async function generateSchedulePlan(params) {
-  return llmPlan(params);
+  console.log('[generateSchedulePlan] Called with params:', {
+    userId: params.userId,
+    hasWorkouts: params.workouts !== undefined,
+    hasIntakes: params.intakes !== undefined,
+    goal: params.goal
+  });
+  
+  const { userId, goal, startDate, endDate, constraints, sessionId, userMessage } = params;
+
+  // 如果提供了workouts和intakes，使用旧的方式（向后兼容）
+  if (params.workouts !== undefined && params.intakes !== undefined) {
+    console.info('[generateSchedulePlan] Using legacy mode with provided data');
+    return heuristicPlan({ goal, startDate, endDate, workouts: params.workouts, intakes: params.intakes, constraints });
+  }
+
+  // 否则使用Agent模式
+  if (!userId) {
+    throw new Error('userId is required for agent mode');
+  }
+
+  console.log('[generateSchedulePlan] Calling agentPlan...');
+  return agentPlan({ userId, goal, startDate, endDate, constraints, sessionId, userMessage });
 }
 
+/**
+ * 与Agent进行对话（多轮交互）
+ */
+async function chatWithAgent({ userId, message, sessionId }) {
+  if (!userId || !message) {
+    throw new Error('userId and message are required');
+  }
+
+  const session = sessionId || `user_${userId}_${Date.now()}`;
+  const context = memoryStore.getAllContext(session);
+  
+  // 如果没有上下文，尝试从会话历史中恢复
+  if (!context.userId && !context.goal) {
+    // 这是一个新会话，需要初始化
+    memoryStore.setContext(session, 'userId', userId);
+  }
+
+  const executor = ensureAgentExecutor();
+  if (!executor) {
+    throw new Error('Agent not available');
+  }
+
+  const chatHistory = memoryStore.getChatHistory(session);
+  memoryStore.addMessage(session, 'human', message);
+
+  try {
+    const result = await executor.invoke({
+      input: message,
+      chat_history: chatHistory.slice(0, -1).map(msg => [msg.role, msg.content]) // 排除刚添加的消息
+    });
+
+    const agentResponse = result.output || result;
+    memoryStore.addMessage(session, 'assistant', typeof agentResponse === 'string' ? agentResponse : JSON.stringify(agentResponse));
+
+    return {
+      success: true,
+      response: agentResponse,
+      sessionId: session,
+      chatHistory: memoryStore.getChatHistory(session)
+    };
+  } catch (error) {
+    console.error('[agent] Chat error:', error);
+    throw error;
+  }
+}
+
+/**
+ * 获取会话历史
+ */
+function getChatHistory(sessionId) {
+  return memoryStore.getChatHistory(sessionId);
+}
+
+/**
+ * 清除会话
+ */
+function clearSession(sessionId) {
+  memoryStore.clearSession(sessionId);
+  return { success: true };
+}
+
+/**
+ * 获取Agent状态
+ */
 function getPlannerStatus() {
-  // 尝试初始化一次（若尚未初始化）
-  ensurePlannerChain();
-  return {
-    provider: plannerMeta.provider,
-    model: plannerMeta.model,
-    ready: !!plannerChain || plannerMeta.ready,
-    dashscopeKey: !!process.env.DASHSCOPE_API_KEY,
-    openaiKey: !!process.env.OPENAI_API_KEY
-  };
+  try {
+    // 尝试初始化Agent执行器（如果还没有初始化）
+    try {
+      ensureAgentExecutor();
+    } catch (error) {
+      console.warn('[getPlannerStatus] Error ensuring agent executor:', error.message);
+      // 继续执行，返回当前状态
+    }
+    
+    return {
+      provider: agentMeta.provider || 'none',
+      model: agentMeta.model || '',
+      ready: !!agentExecutor || agentMeta.ready || false,
+      mode: agentExecutor ? 'agent' : (agentMeta.ready ? 'llm' : 'heuristic'),
+      dashscopeKey: !!process.env.DASHSCOPE_API_KEY,
+      openaiKey: !!process.env.OPENAI_API_KEY,
+      hasAgentDependencies: !!(createReactAgent && AgentExecutor && ChatPromptTemplate),
+      hasLLMSupport: !!(ChatAlibabaTongyi || ChatOpenAI),
+      hasPromptTemplate: !!ChatPromptTemplate
+    };
+  } catch (error) {
+    console.error('[getPlannerStatus] Error:', error);
+    // 返回基本状态，避免抛出错误
+    return {
+      provider: 'none',
+      model: '',
+      ready: false,
+      mode: 'heuristic',
+      dashscopeKey: !!process.env.DASHSCOPE_API_KEY,
+      openaiKey: !!process.env.OPENAI_API_KEY,
+      hasAgentDependencies: false,
+      hasLLMSupport: false,
+      hasPromptTemplate: false,
+      error: error.message
+    };
+  }
 }
 
-module.exports = { generateSchedulePlan, getPlannerStatus };
-
+module.exports = { 
+  generateSchedulePlan, 
+  getPlannerStatus, 
+  agentPlan,
+  chatWithAgent,
+  getChatHistory,
+  clearSession
+};

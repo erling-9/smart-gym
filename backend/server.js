@@ -24,6 +24,12 @@ app.get('/', (req, res) => {
   res.json({ name: 'Smart Gym API', version: '1.0.0', status: 'running' });
 });
 
+// 添加请求日志中间件
+app.use((req, res, next) => {
+  console.log(`[${new Date().toISOString()}] ${req.method} ${req.path}`);
+  next();
+});
+
 app.use('/api/workouts', workoutsRouter);
 app.use('/api/nutrition', nutritionRouter);
 app.use('/api/calories', caloriesRouter);

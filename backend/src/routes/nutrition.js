@@ -1,5 +1,6 @@
 const router = require('express').Router();
 const { pool } = require('../config/database');
+const { analyzeFoodDescription } = require('../services/intelligentAnalyzer');
 
 router.get('/', async (req, res) => {
   try {
@@ -17,6 +18,85 @@ router.get('/', async (req, res) => {
   } catch (e) {
     console.error(e);
     res.status(500).json({ success: false, message: '获取饮食记录失败' });
+  }
+});
+
+// 智能分析食物描述
+router.post('/analyze', async (req, res) => {
+  try {
+    const { description, userId } = req.body;
+    if (!description) {
+      return res.status(400).json({ success: false, message: '缺少食物描述' });
+    }
+
+    console.log('[nutrition.analyze] Analyzing food description:', description);
+    const foods = await analyzeFoodDescription(description, userId);
+    console.log('[nutrition.analyze] Analysis result:', foods);
+
+    res.json({ success: true, foods });
+  } catch (e) {
+    console.error('[nutrition.analyze] Error:', e);
+    res.status(500).json({ 
+      success: false, 
+      message: '智能分析失败', 
+      error: e?.message || String(e) 
+    });
+  }
+});
+
+// 批量添加饮食记录
+router.post('/batch', async (req, res) => {
+  try {
+    const { userId, foods, takenAt } = req.body;
+    if (!userId || !foods || !Array.isArray(foods) || foods.length === 0) {
+      return res.status(400).json({ success: false, message: '缺少必填参数 userId 或 foods 数组' });
+    }
+
+    // 转换 userId 为整数
+    const userIdInt = parseInt(userId, 10);
+    if (isNaN(userIdInt) || userIdInt <= 0) {
+      return res.status(400).json({ success: false, message: '无效的 userId' });
+    }
+
+    // 验证用户是否存在
+    const [userCheck] = await pool.execute('SELECT id FROM users WHERE id = ?', [userIdInt]);
+    if (userCheck.length === 0) {
+      return res.status(404).json({ success: false, message: `用户 ID ${userIdInt} 不存在，请先创建用户` });
+    }
+
+    // 处理日期格式
+    let formattedTakenAt = new Date();
+    if (takenAt) {
+      formattedTakenAt = new Date(takenAt);
+    }
+    const mysqlDateTime = formattedTakenAt.toISOString().slice(0, 19).replace('T', ' ');
+
+    // 批量插入
+    const values = foods.map(food => [
+      userIdInt,
+      food.foodName || food.name || '',
+      food.calories || 0,
+      food.proteinG || food.protein || 0,
+      food.carbsG || food.carbs || 0,
+      food.fatG || food.fat || 0,
+      food.quantity || null,
+      mysqlDateTime,
+      food.notes || null
+    ]);
+
+    // 使用循环插入（更可靠）
+    const ids = [];
+    for (const value of values) {
+      const sql = `INSERT INTO nutrition_intakes (user_id, food_name, calories, protein_g, carbs_g, fat_g, quantity, taken_at, notes)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+      const [r] = await pool.execute(sql, value);
+      ids.push(r.insertId);
+    }
+
+    res.json({ success: true, inserted: values.length, ids });
+  } catch (e) {
+    console.error('[nutrition.batch] Error:', e);
+    res.status(500).json({ success: false, message: '批量添加失败', error: e?.message || String(e) });
   }
 });
 

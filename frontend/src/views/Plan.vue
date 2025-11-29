@@ -8,13 +8,71 @@
         <el-date-picker v-model="dateRange" type="daterange" range-separator="至" start-placeholder="开始日期" end-placeholder="结束日期" />
       </el-form-item>
       <el-form-item>
-        <el-button type="primary" @click="generate">生成</el-button>
-        <el-button :disabled="!plan" @click="exportExcel">导出Excel</el-button>
-        <el-button :disabled="!plan" @click="exportICS">导出日历</el-button>
+        <el-button type="primary" :loading="loading" @click="generate">
+          {{ loading ? '生成中...' : '生成' }}
+        </el-button>
+        <el-button :disabled="!plan || loading" @click="exportExcel">导出Excel</el-button>
+        <el-button :disabled="!plan || loading" @click="exportICS">导出日历</el-button>
       </el-form-item>
+      
+      <!-- Agent状态提示 -->
+      <el-alert v-if="agentStatus" type="info" :closable="false" style="margin-top: 12px;">
+        <template #title>
+          <div style="font-size: 12px;">
+            <span v-if="agentStatus.ready">
+              ✅ Agent已就绪 | 模式：<strong>{{ agentStatus.mode === 'agent' ? 'Agent' : 'LLM' }}</strong> | 
+              模型：<strong>{{ agentStatus.provider === 'dashscope' ? '通义千问' : agentStatus.provider === 'openai' ? 'OpenAI' : '未配置' }}</strong>
+            </span>
+            <span v-else style="color: #f56c6c;">
+              ⚠️ Agent未就绪，将使用模板模式。请检查API Key配置。
+            </span>
+          </div>
+        </template>
+      </el-alert>
     </el-form>
 
-    <el-alert v-if="plan" :title="`区间：${plan.period?.startDate} ~ ${plan.period?.endDate}；净热量：${plan.summary?.net} kcal`" type="success" show-icon />
+    <!-- Agent状态显示 -->
+    <el-alert v-if="plan" :type="getGeneratorType(plan.generator).type" show-icon style="margin-bottom: 12px">
+      <template #title>
+        <div style="display: flex; justify-content: space-between; align-items: center;">
+          <span>
+            <strong>{{ getGeneratorType(plan.generator).label }}</strong>
+            <span style="margin-left: 12px; font-size: 12px; color: #666;">
+              区间：{{ plan.period?.startDate }} ~ {{ plan.period?.endDate }}；净热量：{{ plan.summary?.net }} kcal
+            </span>
+          </span>
+          <el-tag v-if="plan.generator === 'agent'" type="success" size="small">🤖 Agent模式</el-tag>
+          <el-tag v-else-if="plan.generator === 'llm' || plan.generator === 'llm-simple'" type="info" size="small">💡 LLM模式</el-tag>
+          <el-tag v-else type="warning" size="small">📋 模板模式</el-tag>
+        </div>
+      </template>
+    </el-alert>
+    
+    <!-- Agent执行步骤（如果有） -->
+    <el-collapse v-if="plan?.agentSteps && plan.agentSteps.length > 0" style="margin-bottom: 12px">
+      <el-collapse-item title="🤖 Agent执行步骤（点击查看）" name="agent-steps">
+        <el-timeline>
+          <el-timeline-item 
+            v-for="(step, idx) in plan.agentSteps" 
+            :key="idx" 
+            :timestamp="`步骤 ${idx + 1}`"
+            placement="top"
+          >
+            <el-card shadow="hover" size="small">
+              <div><strong>工具调用：</strong>{{ step.action?.tool || 'N/A' }}</div>
+              <div v-if="step.action?.toolInput" style="margin-top: 4px;">
+                <strong>输入：</strong>
+                <pre style="margin: 4px 0; font-size: 12px; background: #f5f5f5; padding: 8px; border-radius: 4px;">{{ JSON.stringify(step.action.toolInput, null, 2) }}</pre>
+              </div>
+              <div v-if="step.observation" style="margin-top: 4px;">
+                <strong>结果：</strong>
+                <pre style="margin: 4px 0; font-size: 12px; background: #f0f9ff; padding: 8px; border-radius: 4px; max-height: 200px; overflow: auto;">{{ typeof step.observation === 'string' ? step.observation : JSON.stringify(step.observation, null, 2) }}</pre>
+              </div>
+            </el-card>
+          </el-timeline-item>
+        </el-timeline>
+      </el-collapse-item>
+    </el-collapse>
 
     <el-timeline v-if="plan" style="margin-top:12px">
       <el-timeline-item v-for="d in plan.days" :key="d.date" :timestamp="d.date">
@@ -40,16 +98,90 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
-import { post } from '../utils/api'
+import { ref, onMounted } from 'vue'
+import { post, get } from '../utils/api'
 import * as XLSX from 'xlsx'
+
 const form = ref({ userId: '1', goal: '健康减脂' })
 const dateRange = ref<[string, string]>([new Date().toISOString().slice(0,10), new Date(Date.now()+6*24*3600*1000).toISOString().slice(0,10)])
 const plan = ref<any | null>(null)
+const loading = ref(false)
+const agentStatus = ref<any>(null)
+
+// 获取生成器类型信息
+function getGeneratorType(generator: string) {
+  switch (generator) {
+    case 'agent':
+      return {
+        label: '🤖 AI Agent 智能规划',
+        type: 'success',
+        icon: 'Robot',
+        description: '使用AI Agent自主调用工具、分析数据、生成个性化计划'
+      }
+    case 'llm':
+    case 'llm-simple':
+      return {
+        label: '💡 LLM 智能规划',
+        type: 'info',
+        icon: 'Lightbulb',
+        description: '使用大语言模型生成个性化计划'
+      }
+    case 'heuristic':
+    default:
+      return {
+        label: '📋 模板规划',
+        type: 'warning',
+        icon: 'Document',
+        description: '使用预设模板生成计划'
+      }
+  }
+}
+
+// 获取Agent状态
+async function loadAgentStatus() {
+  try {
+    const result = await get('/api/plan/status')
+    agentStatus.value = result?.status || {
+      ready: false,
+      mode: 'heuristic',
+      provider: 'none'
+    }
+  } catch (error) {
+    console.error('Failed to load agent status:', error)
+    // 设置默认状态，避免界面错误
+    agentStatus.value = {
+      ready: false,
+      mode: 'heuristic',
+      provider: 'none',
+      error: true
+    }
+  }
+}
+
+onMounted(() => {
+  loadAgentStatus()
+})
 
 async function generate() {
-  const [startDate, endDate] = dateRange.value
-  plan.value = (await post('/api/plan/schedule', { userId: form.value.userId, goal: form.value.goal, startDate, endDate }))?.plan
+  if (loading.value) return // 防止重复点击
+  
+  console.log('[Plan.vue] generate() called')
+  loading.value = true
+  
+  try {
+    const [startDate, endDate] = dateRange.value
+    console.log('[Plan.vue] Request params:', { userId: form.value.userId, goal: form.value.goal, startDate, endDate })
+    
+    const result = await post('/api/plan/schedule', { userId: form.value.userId, goal: form.value.goal, startDate, endDate })
+    console.log('[Plan.vue] Response received:', result)
+    plan.value = result?.plan
+    console.log('[Plan.vue] Plan generator:', plan.value?.generator)
+  } catch (error) {
+    console.error('[Plan.vue] Generate error:', error)
+    // 可以在这里添加错误提示
+  } finally {
+    loading.value = false
+  }
 }
 
 function exportExcel() {

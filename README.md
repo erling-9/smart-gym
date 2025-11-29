@@ -2,6 +2,8 @@ Smart Gym
 
 基于 Node.js + MySQL + Vue3 + LangChain 的健身追踪与智能日程规划应用。
 
+🤖 **AI Agent 智能规划系统** - 使用 AI Agent 自主查询数据、分析模式、生成个性化健身计划。
+
 目录结构
 - backend/ Express 后端（MySQL、CRUD、热量汇总、LangChain 规划接口）
 - database/ MySQL 初始化脚本
@@ -32,4 +34,11 @@ Smart Gym
 1) 复制 backend/ENV_EXAMPLE.txt 为 backend/.env
 2) 填写 DASHSCOPE_API_KEY（或 OPENAI_API_KEY）与数据库配置
 3) 重启后端服务
+
+## 📚 使用指南
+
+- **[Agent 使用指南](./AGENT_USER_GUIDE.md)** - 详细的使用教程
+- **[Agent 特性说明](./AGENT_FEATURES.md)** - Agent 功能展示
+- **[Agent 工具系统](./backend/AGENT_TOOLS.md)** - 可用工具列表
+- **[问题诊断](./backend/AGENT_TROUBLESHOOTING.md)** - 常见问题解决
 
